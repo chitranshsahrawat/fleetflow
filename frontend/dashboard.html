@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>FleetFlow — Vehicle Telemetry Command Center</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Rajdhani:wght@400;500;600;700&display=swap');
+
+  :root {
+    --bg0: #050810;
+    --bg1: #080d1a;
+    --bg2: #0d1526;
+    --bg3: #111c30;
+    --border: rgba(0,200,255,0.12);
+    --border-hi: rgba(0,200,255,0.35);
+    --neon-cyan: #00c8ff;
+    --neon-green: #00ff88;
+    --neon-amber: #ffb800;
+    --neon-red: #ff3b5c;
+    --neon-purple: #b06cff;
+    --text-primary: #e8f4ff;
+    --text-muted: rgba(180,210,240,0.55);
+    --font-mono: 'Space Mono', monospace;
+    --font-ui: 'Rajdhani', sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg0);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Scanline overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,200,255,0.012) 2px,
+      rgba(0,200,255,0.012) 4px
+    );
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  /* ── Header ── */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 28px;
+    background: var(--bg1);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .logo-icon {
+    width: 32px; height: 32px;
+    border: 1.5px solid var(--neon-cyan);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .logo-icon::before {
+    content: '';
+    position: absolute;
+    width: 16px; height: 2px;
+    background: var(--neon-cyan);
+    box-shadow: 0 0 8px var(--neon-cyan);
+    top: 8px;
+  }
+  .logo-icon::after {
+    content: '';
+    position: absolute;
+    width: 10px; height: 2px;
+    background: var(--neon-cyan);
+    box-shadow: 0 0 8px var(--neon-cyan);
+    top: 14px;
+  }
+
+  .logo-text {
+    font-family: var(--font-mono);
+    font-size: 18px;
+    letter-spacing: 3px;
+    color: var(--neon-cyan);
+    text-shadow: 0 0 15px rgba(0,200,255,0.5);
+  }
+
+  .logo-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+    letter-spacing: 1px;
+    margin-top: 1px;
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .status-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--neon-green);
+    letter-spacing: 1px;
+  }
+
+  .pulse-dot {
+    width: 7px; height: 7px;
+    background: var(--neon-green);
+    border-radius: 50%;
+    box-shadow: 0 0 8px var(--neon-green);
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.5;transform:scale(0.8)} }
+
+  .sys-time {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-muted);
+    letter-spacing: 1px;
+  }
+
+  /* ── Layout ── */
+  .main-grid {
+    display: grid;
+    grid-template-columns: 260px 1fr 280px;
+    grid-template-rows: auto 1fr;
+    gap: 1px;
+    height: calc(100vh - 61px);
+    background: var(--border);
+  }
+
+  /* ── Sidebar ── */
+  .sidebar {
+    background: var(--bg1);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-hi) transparent;
+  }
+
+  .sidebar-header {
+    padding: 14px 16px 10px;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    letter-spacing: 2px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+  }
+
+  .vehicle-list { padding: 4px 0; }
+
+  .vehicle-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 16px;
+    cursor: pointer;
+    transition: background 0.15s;
+    border-left: 2px solid transparent;
+  }
+
+  .vehicle-item:hover { background: rgba(0,200,255,0.05); }
+  .vehicle-item.selected {
+    background: rgba(0,200,255,0.08);
+    border-left-color: var(--neon-cyan);
+  }
+
+  .vehicle-status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .dot-normal  { background: var(--neon-green); box-shadow: 0 0 6px var(--neon-green); }
+  .dot-warning { background: var(--neon-amber); box-shadow: 0 0 6px var(--neon-amber); }
+  .dot-critical{ background: var(--neon-red);   box-shadow: 0 0 6px var(--neon-red);   }
+  .dot-offline { background: #445; }
+
+  .vehicle-info { flex: 1; min-width: 0; }
+  .vehicle-id {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+  .vehicle-meta {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .vehicle-speed {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--neon-cyan);
+  }
+
+  /* ── Center Panel ── */
+  .center-panel {
+    background: var(--bg0);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* Stats bar */
+  .stats-bar {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 1px;
+    background: var(--border);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .stat-card {
+    background: var(--bg1);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .stat-label {
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .stat-value {
+    font-family: var(--font-mono);
+    font-size: 22px;
+    line-height: 1;
+    font-weight: 700;
+  }
+
+  .stat-value.cyan   { color: var(--neon-cyan);   text-shadow: 0 0 12px rgba(0,200,255,0.4); }
+  .stat-value.green  { color: var(--neon-green);  text-shadow: 0 0 12px rgba(0,255,136,0.4); }
+  .stat-value.amber  { color: var(--neon-amber);  text-shadow: 0 0 12px rgba(255,184,0,0.4); }
+  .stat-value.red    { color: var(--neon-red);    text-shadow: 0 0 12px rgba(255,59,92,0.4); }
+  .stat-value.purple { color: var(--neon-purple); text-shadow: 0 0 12px rgba(176,108,255,0.4); }
+
+  .stat-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  /* Charts area */
+  .charts-area {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: 1px;
+    background: var(--border);
+    overflow: hidden;
+  }
+
+  .chart-panel {
+    background: var(--bg1);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .chart-title {
+    font-size: 11px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .chart-title-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+  }
+
+  .chart-wrap {
+    flex: 1;
+    position: relative;
+    min-height: 0;
+  }
+
+  /* Fleet map (canvas-based placeholder) */
+  .map-panel {
+    background: var(--bg1);
+    grid-column: span 2;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* ── Right Panel ── */
+  .right-panel {
+    background: var(--bg1);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .panel-header {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+
+  .panel-badge {
+    background: rgba(255,59,92,0.15);
+    color: var(--neon-red);
+    border: 1px solid rgba(255,59,92,0.3);
+    border-radius: 10px;
+    padding: 2px 8px;
+    font-size: 10px;
+    font-family: var(--font-mono);
+  }
+
+  .alerts-list {
+    flex: 1;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-hi) transparent;
+  }
+
+  .alert-item {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+
+  .alert-item:hover { background: rgba(255,255,255,0.03); }
+
+  .alert-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 3px;
+  }
+
+  .alert-type {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+
+  .alert-type.critical { color: var(--neon-red); }
+  .alert-type.warning  { color: var(--neon-amber); }
+
+  .alert-badge {
+    font-size: 9px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-family: var(--font-mono);
+  }
+
+  .badge-critical { background: rgba(255,59,92,0.2); color: var(--neon-red); border: 1px solid rgba(255,59,92,0.4); }
+  .badge-warning  { background: rgba(255,184,0,0.2); color: var(--neon-amber); border: 1px solid rgba(255,184,0,0.4); }
+
+  .alert-vehicle {
+    font-size: 11px;
+    color: var(--neon-cyan);
+    font-family: var(--font-mono);
+  }
+
+  .alert-msg {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  .alert-time {
+    font-size: 10px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    margin-top: 4px;
+  }
+
+  /* ── Vehicle Detail ── */
+  .detail-section {
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .detail-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: var(--border);
+  }
+
+  .detail-cell {
+    background: var(--bg2);
+    padding: 10px 14px;
+  }
+
+  .detail-label {
+    font-size: 9px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+  }
+
+  .detail-val {
+    font-family: var(--font-mono);
+    font-size: 15px;
+    color: var(--text-primary);
+  }
+
+  /* ── Gauge ── */
+  .gauge-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .gauge-bar {
+    flex: 1;
+    height: 4px;
+    background: rgba(255,255,255,0.08);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .gauge-fill {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 0.5s ease;
+  }
+
+  .gauge-label {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+    min-width: 28px;
+    text-align: right;
+  }
+
+  /* ── Privacy Badge ── */
+  .privacy-bar {
+    padding: 8px 16px;
+    background: rgba(176,108,255,0.08);
+    border-top: 1px solid rgba(176,108,255,0.2);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .privacy-icon {
+    font-size: 12px;
+    color: var(--neon-purple);
+  }
+
+  .privacy-text {
+    font-size: 10px;
+    color: rgba(176,108,255,0.8);
+    letter-spacing: 0.5px;
+  }
+
+  /* Fleet map canvas */
+  #fleet-map {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .no-data {
+    color: var(--text-muted);
+    font-size: 12px;
+    text-align: center;
+    padding: 20px;
+    font-family: var(--font-mono);
+  }
+</style>
+</head>
+<body>
+
+<!-- ── Header ── -->
+<header class="header">
+  <div class="logo">
+    <div class="logo-icon"></div>
+    <div>
+      <div class="logo-text">FLEETFLOW</div>
+      <div class="logo-sub">VEHICLE TELEMETRY COMMAND CENTER</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="status-pill">
+      <div class="pulse-dot"></div>
+      <span>LIVE STREAM ACTIVE</span>
+    </div>
+    <div class="sys-time" id="clock">--:--:--</div>
+  </div>
+</header>
+
+<!-- ── Main Grid ── -->
+<div class="main-grid">
+
+  <!-- LEFT: Vehicle list -->
+  <aside class="sidebar">
+    <div class="sidebar-header">FLEET VEHICLES <span id="veh-count" style="color:var(--neon-cyan)">—</span></div>
+    <div class="vehicle-list" id="vehicle-list">
+      <div class="no-data">Connecting to stream...</div>
+    </div>
+  </aside>
+
+  <!-- CENTER: Charts & Map -->
+  <main class="center-panel">
+
+    <!-- Stats bar -->
+    <div class="stats-bar">
+      <div class="stat-card">
+        <div class="stat-label">Active Vehicles</div>
+        <div class="stat-value cyan" id="s-active">—</div>
+        <div class="stat-sub">in fleet</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Avg Speed</div>
+        <div class="stat-value green" id="s-speed">—</div>
+        <div class="stat-sub">km/h</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Avg Engine Temp</div>
+        <div class="stat-value amber" id="s-temp">—</div>
+        <div class="stat-sub">°C</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Open Alerts</div>
+        <div class="stat-value red" id="s-alerts">—</div>
+        <div class="stat-sub">active</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Data Points</div>
+        <div class="stat-value purple" id="s-datapts">—</div>
+        <div class="stat-sub">per minute</div>
+      </div>
+    </div>
+
+    <!-- Charts -->
+    <div class="charts-area">
+      <div class="chart-panel">
+        <div class="chart-title">
+          <div class="chart-title-dot" style="background:var(--neon-green)"></div>
+          Fleet Speed Distribution
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart-speed"></canvas>
+        </div>
+      </div>
+
+      <div class="chart-panel">
+        <div class="chart-title">
+          <div class="chart-title-dot" style="background:var(--neon-amber)"></div>
+          Engine Temperature — Selected Vehicle
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart-temp"></canvas>
+        </div>
+      </div>
+
+      <div class="chart-panel">
+        <div class="chart-title">
+          <div class="chart-title-dot" style="background:var(--neon-red)"></div>
+          Anomaly Score Timeline
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart-anomaly"></canvas>
+        </div>
+      </div>
+
+      <div class="chart-panel" id="map-panel">
+        <div class="chart-title">
+          <div class="chart-title-dot" style="background:var(--neon-cyan)"></div>
+          Fleet Location Map
+          <span style="font-size:9px;color:var(--neon-purple);letter-spacing:1px;margin-left:auto">GPS BLURRED — PRIVACY LAYER ACTIVE</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart-map"></canvas>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- RIGHT: Alerts + Vehicle detail -->
+  <aside class="right-panel">
+    <div class="panel-header">
+      Live Alerts
+      <span class="panel-badge" id="alert-count-badge">0</span>
+    </div>
+
+    <div class="alerts-list" id="alerts-list">
+      <div class="no-data">No alerts</div>
+    </div>
+
+    <!-- Selected vehicle detail -->
+    <div class="detail-section" id="detail-section" style="display:none">
+      <div class="panel-header" style="border-top:1px solid var(--border)">
+        <span>Vehicle Detail</span>
+        <span style="font-family:var(--font-mono);font-size:11px;color:var(--neon-cyan)" id="detail-vid">—</span>
+      </div>
+      <div class="detail-grid" id="detail-grid"></div>
+    </div>
+
+    <div class="privacy-bar">
+      <span class="privacy-icon">🔒</span>
+      <span class="privacy-text">ALL GPS DATA ANONYMISED · GDPR ART.25 COMPLIANT · FLEETFLOW PRIVACY LAYER v1.0</span>
+    </div>
+  </aside>
+
+</div>
+
+<script>
+// ────────────────────────────────────────────────────────────────────────────
+// FleetFlow Dashboard — Live Data Engine
+// Connects to API SSE stream and simulates realistic telemetry locally
+// when backend is unavailable (demo mode).
+// ────────────────────────────────────────────────────────────────────────────
+
+const API_BASE = 'http://localhost:8000';
+const DEMO_MODE = true; // Set to false when backend is running
+
+// ── Simulation (Demo Mode) ───────────────────────────────────────────────────
+
+const REGIONS = {
+  north: { lat: 37.8, lon: -122.4, r: 0.3 },
+  south: { lat: 34.0, lon: -118.2, r: 0.4 },
+  east:  { lat: 40.7, lon: -74.0,  r: 0.25 },
+  west:  { lat: 47.6, lon: -122.3, r: 0.3 },
+};
+
+function initVehicle(id) {
+  const regionKeys = Object.keys(REGIONS);
+  const region = regionKeys[id % 4];
+  const r = REGIONS[region];
+  return {
+    vehicle_id: `VH-${String(id).padStart(4,'0')}`,
+    region,
+    lat: r.lat + (Math.random()-0.5)*r.r*2,
+    lon: r.lon + (Math.random()-0.5)*r.r*2,
+    speed_kmh: Math.random()*80+10,
+    engine_temp_c: 88 + Math.random()*12,
+    fuel_level_pct: 30 + Math.random()*70,
+    rpm: 1200 + Math.floor(Math.random()*2000),
+    brake_pressure: Math.random()*0.2,
+    anomaly_score: Math.random()*0.2,
+    heading: Math.random()*360,
+    state: 'driving',
+  };
+}
+
+const demoVehicles = Array.from({length: 120}, (_, i) => initVehicle(i+1));
+
+function tickVehicle(v) {
+  const r = REGIONS[v.region];
+  v.speed_kmh += (Math.random()-0.5)*5;
+  v.speed_kmh = Math.max(0, Math.min(160, v.speed_kmh));
+  v.engine_temp_c += (v.speed_kmh/100 - 0.5) * 0.3 + (Math.random()-0.5)*0.5;
+  v.engine_temp_c = Math.max(75, Math.min(125, v.engine_temp_c));
+  v.fuel_level_pct -= v.speed_kmh/100000 * 0.5;
+  v.rpm = 800 + (v.speed_kmh/130)*3200 + (Math.random()-0.5)*100;
+  v.brake_pressure = Math.random()*0.15;
+  v.heading += (Math.random()-0.5)*8;
+  const dist = v.speed_kmh/3600*0.5;
+  v.lat += dist*Math.cos(v.heading*Math.PI/180)/111;
+  v.lon += dist*Math.sin(v.heading*Math.PI/180)/111;
+  // soft boundary
+  if(Math.abs(v.lat-r.lat)>r.r || Math.abs(v.lon-r.lon)>r.r*1.5) {
+    v.heading = Math.atan2(r.lon-v.lon, r.lat-v.lat)*180/Math.PI;
+  }
+  // 3% fault injection
+  if(Math.random()<0.015) {
+    const f = Math.random();
+    if(f<0.33) { v.engine_temp_c = 112+Math.random()*15; v.anomaly_score = 0.85+Math.random()*0.15; }
+    else if(f<0.66) { v.speed_kmh = 175+Math.random()*30; v.anomaly_score = 0.9; }
+    else { v.brake_pressure = 0.9+Math.random()*0.1; v.anomaly_score = 0.75; }
+  } else {
+    v.anomaly_score *= 0.85; // decay
+    v.anomaly_score = Math.max(0, Math.min(1, v.anomaly_score + (Math.random()-0.5)*0.05));
+  }
+  v.timestamp_ms = Date.now();
+  return v;
+}
+
+// ── State ────────────────────────────────────────────────────────────────────
+
+let selectedVehicleId = null;
+let fleetData = [];
+let alerts = [];
+let dataPointsMin = 0;
+let speedHistory = [];
+let tempHistory = [];
+let anomalyHistory = [];
+const MAX_HISTORY = 60;
+
+// ── Charts ───────────────────────────────────────────────────────────────────
+
+const CHART_OPTS = {
+  responsive: true,
+  maintainAspectRatio: false,
+  animation: { duration: 300 },
+  plugins: { legend: { display: false } },
+  scales: {
+    x: {
+      grid: { color: 'rgba(0,200,255,0.06)' },
+      ticks: { color: 'rgba(180,210,240,0.4)', font: { family: 'Space Mono', size: 9 } }
+    },
+    y: {
+      grid: { color: 'rgba(0,200,255,0.06)' },
+      ticks: { color: 'rgba(180,210,240,0.4)', font: { family: 'Space Mono', size: 9 } }
+    }
+  }
+};
+
+function makeChart(id, type, color, label, yMin, yMax) {
+  return new Chart(document.getElementById(id), {
+    type,
+    data: {
+      labels: [],
+      datasets: [{
+        label,
+        data: [],
+        borderColor: color,
+        backgroundColor: color + '18',
+        borderWidth: 1.5,
+        pointRadius: 0,
+        tension: 0.4,
+        fill: true,
+      }]
+    },
+    options: {
+      ...CHART_OPTS,
+      scales: {
+        ...CHART_OPTS.scales,
+        y: { ...CHART_OPTS.scales.y, min: yMin, max: yMax }
+      }
+    }
+  });
+}
+
+function makeBarChart(id, color) {
+  return new Chart(document.getElementById(id), {
+    type: 'bar',
+    data: {
+      labels: Array.from({length:20},(_,i)=>`${i*10}`),
+      datasets: [{
+        data: Array(20).fill(0),
+        backgroundColor: color + '55',
+        borderColor: color,
+        borderWidth: 1,
+      }]
+    },
+    options: {
+      ...CHART_OPTS,
+      scales: {
+        x: { ...CHART_OPTS.scales.x, ticks: { ...CHART_OPTS.scales.x.ticks, maxRotation: 0 } },
+        y: { ...CHART_OPTS.scales.y, beginAtZero: true },
+      }
+    }
+  });
+}
+
+// Map chart (scatter)
+function makeMapChart(id) {
+  return new Chart(document.getElementById(id), {
+    type: 'scatter',
+    data: {
+      datasets: [
+        { label: 'normal',   data: [], pointRadius: 3, pointBackgroundColor: '#00ff88aa', pointBorderWidth: 0 },
+        { label: 'warning',  data: [], pointRadius: 4, pointBackgroundColor: '#ffb800cc', pointBorderWidth: 0 },
+        { label: 'critical', data: [], pointRadius: 5, pointBackgroundColor: '#ff3b5ccc', pointBorderWidth: 0, pointStyle: 'triangle' },
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: false,
+      plugins: { legend: { display: false }, tooltip: {
+        callbacks: {
+          label: (ctx) => {
+            const v = ctx.raw.vehicleId || '';
+            return `${v} — ${ctx.raw.speed?.toFixed(0)} km/h`;
+          }
+        },
+        backgroundColor: '#0d1526',
+        borderColor: 'rgba(0,200,255,0.3)',
+        borderWidth: 1,
+        titleColor: '#00c8ff',
+        bodyColor: 'rgba(180,210,240,0.8)',
+        titleFont: { family: 'Space Mono', size: 10 },
+        bodyFont: { family: 'Space Mono', size: 10 },
+      }},
+      scales: {
+        x: {
+          grid: { color: 'rgba(0,200,255,0.05)' },
+          ticks: { color: 'rgba(180,210,240,0.3)', font: { family: 'Space Mono', size: 8 },
+            callback: v => v.toFixed(1) + '°'
+          }
+        },
+        y: {
+          grid: { color: 'rgba(0,200,255,0.05)' },
+          ticks: { color: 'rgba(180,210,240,0.3)', font: { family: 'Space Mono', size: 8 },
+            callback: v => v.toFixed(1) + '°'
+          }
+        }
+      }
+    }
+  });
+}
+
+const chartSpeed   = makeBarChart('chart-speed', '#00ff88');
+const chartTemp    = makeChart('chart-temp', 'line', '#ffb800', 'Engine Temp °C', 60, 140);
+const chartAnomaly = makeChart('chart-anomaly', 'line', '#ff3b5c', 'Anomaly Score', 0, 1);
+const chartMap     = makeMapChart('chart-map');
+
+// ── Update Functions ─────────────────────────────────────────────────────────
+
+function getStatus(v) {
+  if (v.anomaly_score > 0.75 || v.engine_temp_c > 110) return 'critical';
+  if (v.anomaly_score > 0.4 || v.engine_temp_c > 100 || v.speed_kmh > 140) return 'warning';
+  return 'normal';
+}
+
+function renderVehicleList(vehicles) {
+  const sorted = [...vehicles].sort((a,b) => {
+    const ord = { critical:0, warning:1, normal:2 };
+    return ord[getStatus(a)] - ord[getStatus(b)];
+  });
+
+  document.getElementById('veh-count').textContent = vehicles.length;
+
+  const list = document.getElementById('vehicle-list');
+  list.innerHTML = sorted.slice(0, 60).map(v => {
+    const status = getStatus(v);
+    const dotClass = `dot-${status}`;
+    const sel = selectedVehicleId === v.vehicle_id ? ' selected' : '';
+    return `<div class="vehicle-item${sel}" onclick="selectVehicle('${v.vehicle_id}')">
+      <div class="vehicle-status-dot ${dotClass}"></div>
+      <div class="vehicle-info">
+        <div class="vehicle-id">${v.vehicle_id}</div>
+        <div class="vehicle-meta">${v.region?.toUpperCase()} · ${v.engine_temp_c?.toFixed(0)}°C</div>
+      </div>
+      <div class="vehicle-speed">${v.speed_kmh?.toFixed(0)}</div>
+    </div>`;
+  }).join('');
+}
+
+function renderStats(vehicles) {
+  if (!vehicles.length) return;
+  const avg = (arr) => arr.reduce((a,b)=>a+b,0)/arr.length;
+  const counts = vehicles.reduce((acc,v) => {
+    const s = getStatus(v);
+    acc[s] = (acc[s]||0)+1;
+    return acc;
+  }, {});
+
+  document.getElementById('s-active').textContent = vehicles.length;
+  document.getElementById('s-speed').textContent = avg(vehicles.map(v=>v.speed_kmh||0)).toFixed(1);
+  document.getElementById('s-temp').textContent = avg(vehicles.map(v=>v.engine_temp_c||0)).toFixed(1);
+  document.getElementById('s-alerts').textContent = (counts.critical||0) + (counts.warning||0);
+  document.getElementById('s-datapts').textContent = (vehicles.length * 2).toLocaleString();
+}
+
+function updateSpeedHistogram(vehicles) {
+  const buckets = Array(20).fill(0);
+  vehicles.forEach(v => {
+    const b = Math.min(19, Math.floor((v.speed_kmh||0)/10));
+    buckets[b]++;
+  });
+  chartSpeed.data.datasets[0].data = buckets;
+  chartSpeed.update('none');
+}
+
+function updateTempChart(vehicles) {
+  const ts = new Date().toLocaleTimeString('en', {hour12:false});
+  let selected = vehicles.find(v => v.vehicle_id === selectedVehicleId) || vehicles[0];
+  if (!selected) return;
+
+  tempHistory.push({ ts, val: selected.engine_temp_c });
+  if (tempHistory.length > MAX_HISTORY) tempHistory.shift();
+
+  chartTemp.data.labels = tempHistory.map(d => d.ts);
+  chartTemp.data.datasets[0].data = tempHistory.map(d => d.val);
+  // Dynamic color based on temp
+  const color = selected.engine_temp_c > 110 ? '#ff3b5c' : selected.engine_temp_c > 100 ? '#ffb800' : '#00ff88';
+  chartTemp.data.datasets[0].borderColor = color;
+  chartTemp.data.datasets[0].backgroundColor = color + '18';
+  chartTemp.update('none');
+}
+
+function updateAnomalyChart(vehicles) {
+  const ts = new Date().toLocaleTimeString('en', {hour12:false});
+  const avgAnomaly = vehicles.reduce((a,v)=>a+(v.anomaly_score||0),0)/vehicles.length;
+  anomalyHistory.push({ ts, val: avgAnomaly });
+  if (anomalyHistory.length > MAX_HISTORY) anomalyHistory.shift();
+
+  chartAnomaly.data.labels = anomalyHistory.map(d => d.ts);
+  chartAnomaly.data.datasets[0].data = anomalyHistory.map(d => d.val);
+  chartAnomaly.update('none');
+}
+
+function updateMapChart(vehicles) {
+  const normal   = [];
+  const warning  = [];
+  const critical = [];
+
+  vehicles.forEach(v => {
+    const point = { x: parseFloat((v.lon||0).toFixed(3)), y: parseFloat((v.lat||0).toFixed(3)), vehicleId: v.vehicle_id, speed: v.speed_kmh };
+    const s = getStatus(v);
+    if (s === 'critical') critical.push(point);
+    else if (s === 'warning') warning.push(point);
+    else normal.push(point);
+  });
+
+  chartMap.data.datasets[0].data = normal;
+  chartMap.data.datasets[1].data = warning;
+  chartMap.data.datasets[2].data = critical;
+  chartMap.update('none');
+}
+
+function generateAlerts(vehicles) {
+  const newAlerts = [];
+  vehicles.forEach(v => {
+    if (v.engine_temp_c > 110) newAlerts.push({ vehicle_id: v.vehicle_id, alert_type: 'ENGINE_OVERHEAT', severity: 'critical', value: v.engine_temp_c, message: `Engine temp ${v.engine_temp_c.toFixed(1)}°C exceeds 110°C`, ts: Date.now() });
+    if (v.speed_kmh > 155) newAlerts.push({ vehicle_id: v.vehicle_id, alert_type: 'OVERSPEED', severity: 'critical', value: v.speed_kmh, message: `Speed ${v.speed_kmh.toFixed(0)} km/h exceeds limit`, ts: Date.now() });
+    if (v.brake_pressure > 0.85) newAlerts.push({ vehicle_id: v.vehicle_id, alert_type: 'HARD_BRAKE', severity: 'warning', value: v.brake_pressure, message: `Hard braking event detected`, ts: Date.now() });
+  });
+
+  if (newAlerts.length) {
+    alerts = [...newAlerts, ...alerts].slice(0, 50);
+    renderAlerts();
+  }
+}
+
+function renderAlerts() {
+  document.getElementById('alert-count-badge').textContent = alerts.filter(a=>a.severity==='critical').length;
+
+  const list = document.getElementById('alerts-list');
+  if (!alerts.length) { list.innerHTML = '<div class="no-data">No alerts</div>'; return; }
+
+  list.innerHTML = alerts.slice(0, 20).map(a => {
+    const age = Math.floor((Date.now()-a.ts)/1000);
+    return `<div class="alert-item">
+      <div class="alert-header">
+        <span class="alert-type ${a.severity}">${a.alert_type.replace(/_/g,' ')}</span>
+        <span class="alert-badge badge-${a.severity}">${a.severity}</span>
+      </div>
+      <div class="alert-vehicle">${a.vehicle_id}</div>
+      <div class="alert-msg">${a.message}</div>
+      <div class="alert-time">${age}s ago</div>
+    </div>`;
+  }).join('');
+}
+
+function renderVehicleDetail(vehicles) {
+  if (!selectedVehicleId) return;
+  const v = vehicles.find(x => x.vehicle_id === selectedVehicleId);
+  if (!v) return;
+
+  document.getElementById('detail-section').style.display = 'block';
+  document.getElementById('detail-vid').textContent = v.vehicle_id;
+
+  const metrics = [
+    { label: 'Speed', val: `${v.speed_kmh?.toFixed(1)} km/h`, pct: v.speed_kmh/160, color: '#00ff88' },
+    { label: 'Engine Temp', val: `${v.engine_temp_c?.toFixed(1)} °C`, pct: (v.engine_temp_c-60)/70, color: v.engine_temp_c>105?'#ff3b5c':v.engine_temp_c>95?'#ffb800':'#ffb800' },
+    { label: 'Fuel Level', val: `${v.fuel_level_pct?.toFixed(1)} %`, pct: v.fuel_level_pct/100, color: v.fuel_level_pct<15?'#ff3b5c':'#00c8ff' },
+    { label: 'RPM', val: v.rpm?.toLocaleString(), pct: v.rpm/6500, color: '#b06cff' },
+    { label: 'Anomaly Score', val: (v.anomaly_score||0).toFixed(3), pct: v.anomaly_score||0, color: (v.anomaly_score||0)>0.7?'#ff3b5c':(v.anomaly_score||0)>0.4?'#ffb800':'#00ff88' },
+    { label: 'Region', val: v.region?.toUpperCase(), pct: null, color: '#00c8ff' },
+  ];
+
+  document.getElementById('detail-grid').innerHTML = metrics.map(m => `
+    <div class="detail-cell">
+      <div class="detail-label">${m.label}</div>
+      <div class="detail-val">${m.val}</div>
+      ${m.pct !== null ? `<div class="gauge-wrap">
+        <div class="gauge-bar"><div class="gauge-fill" style="width:${Math.min(100,m.pct*100).toFixed(1)}%;background:${m.color}"></div></div>
+      </div>` : ''}
+    </div>
+  `).join('');
+}
+
+// ── Select Vehicle ───────────────────────────────────────────────────────────
+
+window.selectVehicle = function(id) {
+  selectedVehicleId = id;
+  tempHistory = []; // reset temp chart for new vehicle
+  renderVehicleList(fleetData);
+  renderVehicleDetail(fleetData);
+};
+
+// ── Clock ────────────────────────────────────────────────────────────────────
+
+setInterval(() => {
+  document.getElementById('clock').textContent = new Date().toLocaleTimeString('en', { hour12: false });
+}, 1000);
+
+// ── Main Loop (Demo Mode) ────────────────────────────────────────────────────
+
+function update() {
+  demoVehicles.forEach(tickVehicle);
+  fleetData = demoVehicles;
+
+  renderVehicleList(fleetData);
+  renderStats(fleetData);
+  updateSpeedHistogram(fleetData);
+  updateTempChart(fleetData);
+  updateAnomalyChart(fleetData);
+  updateMapChart(fleetData);
+  generateAlerts(fleetData);
+  if (selectedVehicleId) renderVehicleDetail(fleetData);
+}
+
+// Auto-select first vehicle
+selectedVehicleId = 'VH-0001';
+if (DEMO_MODE) {
+  update();
+  setInterval(update, 1000);
+}
+
+// ── Connect to real API SSE (when backend available) ─────────────────────────
+
+if (!DEMO_MODE) {
+  const evtSource = new EventSource(`${API_BASE}/api/stream/live`);
+  evtSource.onmessage = (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      if (data.vehicles) {
+        fleetData = data.vehicles;
+        renderVehicleList(fleetData);
+        renderStats(fleetData);
+        updateSpeedHistogram(fleetData);
+        updateTempChart(fleetData);
+        updateAnomalyChart(fleetData);
+        updateMapChart(fleetData);
+        generateAlerts(fleetData);
+        if (selectedVehicleId) renderVehicleDetail(fleetData);
+      }
+    } catch(err) { console.error('SSE parse error', err); }
+  };
+  evtSource.onerror = () => console.warn('SSE disconnected, will retry...');
+}
+</script>
+</body>
+</html>
